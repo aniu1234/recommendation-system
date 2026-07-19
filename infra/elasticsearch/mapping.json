@@ -1,0 +1,27 @@
+{
+  "index_patterns": ["behavior-logs-*"],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "properties": {
+        "eventId": { "type": "keyword" },
+        "userId": { "type": "keyword" },
+        "productId": { "type": "integer" },
+        "categoryId": { "type": "integer" },
+        "action": { "type": "keyword" },
+        "timestamp": { "type": "long" },
+        "@timestamp": { "type": "date" },
+        "color": { "type": "keyword" },
+        "origin": { "type": "keyword" },
+        "style": { "type": "keyword" },
+        "ageGroup": { "type": "keyword" },
+        "gender": { "type": "keyword" },
+        "price": { "type": "double" }
+      }
+    }
+  }
+}

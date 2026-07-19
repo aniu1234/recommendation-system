@@ -1,0 +1,349 @@
+services:
+  # ============================================
+  # Zookeeper - Required by Kafka
+  # ============================================
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: rec-zookeeper
+    ports:
+      - "127.0.0.1:2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - rec-network
+    healthcheck:
+      test: ["CMD-SHELL", "cub zk-ready localhost 2181 10"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # ============================================
+  # Kafka - Message Queue for event streaming
+  # ============================================
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: rec-kafka
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:9092:9092"
+      - "127.0.0.1:9997:9997"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_JMX_PORT: 9997
+      KAFKA_JMX_HOSTNAME: localhost
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    networks:
+      - rec-network
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    volumes:
+      - ./infra/kafka/topics.sh:/scripts/topics.sh:ro
+    entrypoint: ["/bin/bash", "/scripts/topics.sh"]
+    networks:
+      - rec-network
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: rec-kafka-ui
+    depends_on:
+      - kafka
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+    networks:
+      - rec-network
+
+  # ============================================
+  # Redis - Cache for hot lists and recommendations
+  # ============================================
+  redis:
+    image: redis:7.2-alpine
+    container_name: rec-redis
+    ports:
+      - "127.0.0.1:6379:6379"
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy volatile-lru
+    volumes:
+      - redis-data:/data
+    networks:
+      - rec-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis-insight:
+    image: redislabs/redisinsight:latest
+    container_name: rec-redis-insight
+    depends_on:
+      - redis
+    ports:
+      - "127.0.0.1:8001:8001"
+    networks:
+      - rec-network
+
+  # ============================================
+  # HBase - Distributed storage for profiles & history
+  # ============================================
+  hbase:
+    image: harisekhon/hbase:2.5
+    container_name: rec-hbase
+    hostname: hbase
+    ports:
+      - "127.0.0.1:16010:16010"  # HBase Master Web UI
+      - "127.0.0.1:9090:9090"    # HBase Thrift
+      - "127.0.0.1:8085:8085"    # HBase REST
+    environment:
+      HBASE_CONF_hbase_zookeeper_quorum: zookeeper
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    networks:
+      - rec-network
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/16010'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  hbase-init:
+    image: harisekhon/hbase:2.5
+    depends_on:
+      hbase:
+        condition: service_healthy
+    environment:
+      HBASE_CONF_hbase_zookeeper_quorum: zookeeper
+    volumes:
+      - ./infra/hbase/init.hbaseshell:/scripts/init.hbaseshell:ro
+    entrypoint: ["/bin/bash", "-c"]
+    command: ["hbase shell /scripts/init.hbaseshell"]
+    networks:
+      - rec-network
+
+  # ============================================
+  # Elasticsearch - Search & Analytics
+  # ============================================
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: rec-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    ports:
+      - "127.0.0.1:9200:9200"
+      - "127.0.0.1:9300:9300"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    networks:
+      - rec-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  elasticsearch-init:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    volumes:
+      - ./infra/elasticsearch/mapping.json:/scripts/behavior-template.json:ro
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >-
+        curl -fsS -X PUT http://elasticsearch:9200/_index_template/behavior-logs
+        -H 'Content-Type: application/json'
+        --data-binary @/scripts/behavior-template.json
+    networks:
+      - rec-network
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.11.0
+    container_name: rec-kibana
+    depends_on:
+      - elasticsearch
+    ports:
+      - "127.0.0.1:5601:5601"
+    environment:
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+    networks:
+      - rec-network
+
+  # ============================================
+  # Backend API - Spring Boot
+  # ============================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: rec-backend
+    ports:
+      - "127.0.0.1:8082:8082"
+    depends_on:
+      redis:
+        condition: service_healthy
+      hbase-init:
+        condition: service_completed_successfully
+      elasticsearch-init:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_ENABLED: "true"
+      HBASE_QUORUM: zookeeper
+      HBASE_ENABLED: "true"
+      ES_HOST: elasticsearch
+      ES_PORT: 9200
+      ES_ENABLED: "true"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_ENABLED: "true"
+      FLINK_REST_HOST: flink-jobmanager
+      FLINK_REST_PORT: 8081
+      ADMIN_ENABLED: "true"
+      ADMIN_TOKEN: ${REC_ADMIN_TOKEN:?Set REC_ADMIN_TOKEN before starting Docker Compose}
+    networks:
+      - rec-network
+
+  flink-jobmanager:
+    build:
+      context: ./flink-jobs
+      dockerfile: Dockerfile
+    container_name: rec-flink-jobmanager
+    command: jobmanager
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      JOB_MANAGER_RPC_ADDRESS: flink-jobmanager
+      CHECKPOINT_STORAGE: file:///opt/flink/checkpoints
+    volumes:
+      - flink-checkpoints:/opt/flink/checkpoints
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      hbase-init:
+        condition: service_completed_successfully
+      elasticsearch-init:
+        condition: service_completed_successfully
+    networks:
+      - rec-network
+
+  flink-taskmanager:
+    build:
+      context: ./flink-jobs
+      dockerfile: Dockerfile
+    container_name: rec-flink-taskmanager
+    command: taskmanager
+    environment:
+      JOB_MANAGER_RPC_ADDRESS: flink-jobmanager
+      TASK_MANAGER_NUMBER_OF_TASK_SLOTS: 8
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      HOT_LIST_TTL_SECONDS: 7200
+      HBASE_QUORUM: zookeeper
+      HBASE_PORT: 2181
+      ES_HOST: elasticsearch
+      ES_PORT: 9200
+      CHECKPOINT_STORAGE: file:///opt/flink/checkpoints
+    volumes:
+      - flink-checkpoints:/opt/flink/checkpoints
+    depends_on:
+      - flink-jobmanager
+    networks:
+      - rec-network
+
+  flink-submit:
+    build:
+      context: ./flink-jobs
+      dockerfile: Dockerfile
+    depends_on:
+      - flink-jobmanager
+      - flink-taskmanager
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      HBASE_QUORUM: zookeeper
+      HBASE_PORT: 2181
+      ES_HOST: elasticsearch
+      ES_PORT: 9200
+      CHECKPOINT_STORAGE: file:///opt/flink/checkpoints
+    volumes:
+      - flink-checkpoints:/opt/flink/checkpoints
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >-
+        until bash -c '</dev/tcp/flink-jobmanager/8081'; do sleep 2; done;
+        flink run -d -m flink-jobmanager:8081 /opt/flink/usrlib/recommendation-jobs.jar
+    networks:
+      - rec-network
+
+  # ============================================
+  # Frontend - React + Ant Design
+  # ============================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: rec-frontend
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      - backend
+    networks:
+      - rec-network
+
+  # ============================================
+  # Data Simulator - Generates user behavior events
+  # ============================================
+  simulator:
+    build:
+      context: ./data-simulator
+      dockerfile: Dockerfile
+    container_name: rec-simulator
+    depends_on:
+      flink-submit:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      EVENT_RATE: "50"  # events per second
+    networks:
+      - rec-network
+
+volumes:
+  redis-data:
+  es-data:
+  flink-checkpoints:
+
+networks:
+  rec-network:
+    driver: bridge

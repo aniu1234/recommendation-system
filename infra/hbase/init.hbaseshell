@@ -1,0 +1,31 @@
+#!/usr/bin/env hbase shell
+
+# ============================================
+# HBase Table Initialization
+# ============================================
+
+# User table - stores user profiles (color interest, origin interest, style interest)
+create 'user', 'info', 'profile' unless exists 'user'
+
+# Product table - stores product profiles (age group, gender preference)
+create 'prod', 'info', 'profile' unless exists 'prod'
+
+# User browsing history - for collaborative filtering
+create 'p_history', {NAME => 'info', TTL => 604800} unless exists 'p_history'
+
+# User interest table - context-based recommendation
+create 'u_interest', {NAME => 'info', TTL => 604800} unless exists 'u_interest'
+
+# Consumption/log table - raw event logs
+create 'con', {NAME => 'info', TTL => 2592000} unless exists 'con'
+
+# Product rating table - user ratings for products
+create 'rating', 'info' unless exists 'rating'
+
+# User-product relationship table - for collaborative filtering
+create 'user_product', {NAME => 'info', TTL => 604800} unless exists 'user_product'
+
+# ============================================
+# Display created tables
+# ============================================
+list

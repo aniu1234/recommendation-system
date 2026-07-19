@@ -1,0 +1,81 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: recommendation-backend
+
+  # Redis Configuration
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: ${REDIS_TIMEOUT:500ms}
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 2
+
+  # Elasticsearch Configuration
+  elasticsearch:
+    uris: http://${ES_HOST:localhost}:${ES_PORT:9200}
+    connection-timeout: 5s
+    socket-timeout: 30s
+
+  # Kafka Configuration
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: recommendation-backend
+      auto-offset-reset: latest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+# HBase Configuration
+hbase:
+  zookeeper:
+    quorum: ${HBASE_QUORUM:localhost}
+    port: ${HBASE_PORT:2181}
+
+# Recommendation Engine Configuration
+recommendation:
+  # Number of products to recommend
+  top-n: 10
+  # Weight for hot product ranking
+  hot-weight: 0.34
+  # Weight for collaborative filtering
+  cf-weight: 0.24
+  # Weight for profile-based (cosine similarity)
+  profile-weight: 0.26
+  # Weight for vector ANN recall
+  vector-weight: 0.16
+  # Cache TTL in seconds
+  cache-ttl: 300
+  history-ttl-seconds: 604800
+  hot-list-ttl-seconds: 7200
+  security:
+    admin-enabled: ${ADMIN_ENABLED:false}
+    admin-token: ${ADMIN_TOKEN:}
+  infra:
+    # Local product demo runs without Kafka/Flink/HBase by default.
+    # Enable these when docker-compose infrastructure is up.
+    kafka:
+      enabled: ${KAFKA_ENABLED:false}
+    redis:
+      enabled: ${REDIS_ENABLED:false}
+    hbase:
+      enabled: ${HBASE_ENABLED:false}
+    elasticsearch:
+      enabled: ${ES_ENABLED:false}
+    flink-rest-host: ${FLINK_REST_HOST:localhost}
+    flink-rest-port: ${FLINK_REST_PORT:8081}
+
+# Logging
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%X{requestId:-no-request}] %logger{36} - %msg%n"
+  level:
+    com.recommend: ${APP_LOG_LEVEL:INFO}
+    org.apache.zookeeper: WARN
+    org.apache.hadoop: WARN
